@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <optional>
 
+#include <QStandardPaths>
 #include <QString>
+#include <QStringList>
 
 #include <linux/input-event-codes.h>
 #include <xkbcommon/xkbcommon.h>
@@ -32,7 +34,8 @@ inline bool isAllowedAppId(const QString& appId) {
     if (normalized.isEmpty() || normalized.size() > kMaxAppIdLength)
         return false;
 
-    return normalized == QStringLiteral("org.kde.kdeconnect") || normalized == QStringLiteral("org.kde.kdeconnect.app") ||
+    return normalized == QStringLiteral("org.deskflow.deskflow") ||
+           normalized == QStringLiteral("org.kde.kdeconnect") || normalized == QStringLiteral("org.kde.kdeconnect.app") ||
            normalized == QStringLiteral("org.kde.kdeconnect.daemon") || normalized == QStringLiteral("org.kde.kdeconnect.handler") ||
            normalized == QStringLiteral("org.kde.kdeconnect.nonplasma") || normalized == QStringLiteral("org.kde.kdeconnect.sms");
 }
@@ -77,6 +80,19 @@ inline std::optional<QString> senderBusNameFromSessionPath(const QString& path) 
 inline bool isAllowedFallbackExecutablePath(const QString& executablePath) {
     return executablePath == QStringLiteral("/usr/bin/kdeconnectd") || executablePath == QStringLiteral("/usr/lib/kdeconnectd") ||
            executablePath == QStringLiteral("/usr/libexec/kdeconnectd");
+}
+
+inline bool isAllowedDeskflowExecutablePath(const QString& executablePath) {
+    return executablePath == QStringLiteral("/usr/bin/deskflow-core");
+}
+
+inline QString deskflowConfigPath() {
+    return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + QStringLiteral("/Deskflow/Deskflow.conf");
+}
+
+inline bool isAllowedDeskflowCommandLine(const QStringList& args) {
+    return args == QStringList{QStringLiteral("/usr/bin/deskflow-core"), QStringLiteral("client"),
+                               QStringLiteral("--new-instance"), QStringLiteral("-s"), deskflowConfigPath()};
 }
 
 inline std::optional<double> boundedFinite(double value, double maxAbs) {

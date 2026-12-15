@@ -15,8 +15,10 @@
 #include <QDBusUnixFileDescriptor>
 #include <QDBusVariant>
 #include <QDebug>
-#include <QFileInfo>
+#include <QFile>
 #include <QTimer>
+
+#include <unistd.h>
 
 namespace hkcf {
 
@@ -111,7 +113,26 @@ QString executablePathForBusService(const QDBusConnection& connection, const QSt
     if (!pid.isValid() || pid.value() == 0)
         return {};
 
-    return QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid.value())).symLinkTarget();
+    const QByteArray procExe = QStringLiteral("/proc/%1/exe").arg(pid.value()).toLocal8Bit();
+    char target[4096] = {};
+    const ssize_t len = ::readlink(procExe.constData(), target, sizeof(target) - 1);
+    if (len > 0) {
+        target[len] = '\0';
+        return QString::fromLocal8Bit(target, static_cast<int>(len));
+    }
+
+    QFile cmdline(QStringLiteral("/proc/%1/cmdline").arg(pid.value()));
+    if (!cmdline.open(QIODevice::ReadOnly))
+        return {};
+    const QList<QByteArray> rawArgs = cmdline.readAll().split('\0');
+    QStringList args;
+    for (const QByteArray& arg : rawArgs) {
+        if (!arg.isEmpty())
+            args.push_back(QString::fromLocal8Bit(arg));
+    }
+    if (security::isAllowedDeskflowCommandLine(args))
+        return QStringLiteral("/usr/bin/deskflow-core");
+    return {};
 }
 
 bool serviceOwnsKdeConnectName(const QDBusConnection& connection, const QString& serviceName) {
@@ -327,6 +348,8 @@ bool PortalBackend::handleRemoteDesktop(const QDBusMessage& message, const QDBus
         Session session;
         session.owner = message.service();
         session.appId = security::normalizedAppId(*appId);
+        if (const auto senderBusName = security::senderBusNameFromSessionPath(path))
+            session.callerExecutable = executablePathForBusService(connection, *senderBusName);
         m_sessions.insert(path, session);
 
         QVariantMap results;
@@ -395,7 +418,7 @@ bool PortalBackend::handleRemoteDesktop(const QDBusMessage& message, const QDBus
         }
         if (!appId->isEmpty())
             session->appId = security::normalizedAppId(*appId);
-        if (!isAllowedApp(session->appId, sessionHandle->path(), connection)) {
+        if (!isAllowedApp(*session, sessionHandle->path(), connection)) {
             qWarning() << "refusing RemoteDesktop session for app id" << safeForLog(session->appId);
             sendPortalRequestResponse(connection, response(message, 1, {{QStringLiteral("error"), QStringLiteral("app id is not allowed")}}));
             return true;
@@ -429,7 +452,7 @@ bool PortalBackend::handleRemoteDesktop(const QDBusMessage& message, const QDBus
         }
         if (!appId->isEmpty())
             session->appId = security::normalizedAppId(*appId);
-        if (!isAllowedApp(session->appId, sessionHandle->path(), connection)) {
+        if (!isAllowedApp(*session, sessionHandle->path(), connection)) {
             connection.send(error(message, QDBusError::AccessDenied, QStringLiteral("app id is not allowed")));
             return true;
         }
@@ -705,12 +728,18 @@ bool PortalBackend::checkNotifyRate(const QDBusMessage& message, const QDBusConn
     return false;
 }
 
-bool PortalBackend::isAllowedApp(const QString& appId, const QString& sessionPath, const QDBusConnection& connection) const {
-    if (security::isAllowedAppId(appId))
+bool PortalBackend::isAllowedApp(const Session& session, const QString& sessionPath, const QDBusConnection& connection) const {
+    if (security::isAllowedAppId(session.appId))
         return true;
 
-    if (!security::needsKdeConnectCallerFallback(appId))
+    if (!security::needsKdeConnectCallerFallback(session.appId))
         return false;
+
+    if (security::isAllowedDeskflowExecutablePath(session.callerExecutable)) {
+        qInfo() << "allowing Deskflow RemoteDesktop session with fallback app id" << safeForLog(session.appId)
+                << "from" << session.callerExecutable;
+        return true;
+    }
 
     const auto senderBusName = security::senderBusNameFromSessionPath(sessionPath);
     if (!senderBusName)
@@ -723,7 +752,7 @@ bool PortalBackend::isAllowedApp(const QString& appId, const QString& sessionPat
     if (!security::isAllowedFallbackExecutablePath(executablePath))
         return false;
 
-    qInfo() << "allowing RemoteDesktop session with fallback app id" << safeForLog(appId) << "from" << executablePath << *senderBusName;
+    qInfo() << "allowing RemoteDesktop session with fallback app id" << safeForLog(session.appId) << "from" << executablePath << *senderBusName;
     return true;
 }
 

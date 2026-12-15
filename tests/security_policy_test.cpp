@@ -20,7 +20,9 @@ int expect(bool condition, const char* message) {
 
 int main() {
     int failures = 0;
+    const QString deskflowConfig = hkcf::security::deskflowConfigPath();
 
+    failures += expect(hkcf::security::isAllowedAppId(QStringLiteral("org.deskflow.deskflow")), "Deskflow app id should be allowed");
     failures += expect(hkcf::security::isAllowedAppId(QStringLiteral("org.kde.kdeconnect")), "KDE Connect base app id should be allowed");
     failures += expect(hkcf::security::isAllowedAppId(QStringLiteral("org.kde.kdeconnect.daemon")), "KDE Connect daemon app id should be allowed");
     failures += expect(!hkcf::security::isAllowedAppId(QStringLiteral("surface-transient")), "transient fallback should require caller verification");
@@ -71,6 +73,22 @@ int main() {
                        "bare executable names should not be allowed as an app-id fallback");
     failures += expect(!hkcf::security::isAllowedFallbackExecutablePath(QStringLiteral("/tmp/kdeconnectd")),
                        "generic D-Bus clients should not be allowed as an app-id fallback");
+    failures += expect(hkcf::security::isAllowedDeskflowExecutablePath(QStringLiteral("/usr/bin/deskflow-core")),
+                       "native Deskflow core should be allowed as a verified empty-app-id fallback");
+    failures += expect(!hkcf::security::isAllowedDeskflowExecutablePath(QStringLiteral("/tmp/deskflow-core")),
+                       "untrusted Deskflow-like paths should not be allowed as a fallback");
+    failures += expect(hkcf::security::isAllowedDeskflowCommandLine(QStringList{
+                           QStringLiteral("/usr/bin/deskflow-core"), QStringLiteral("client"), QStringLiteral("--new-instance"),
+                           QStringLiteral("-s"), deskflowConfig}),
+                       "exact managed Deskflow client command should be allowed");
+    failures += expect(!hkcf::security::isAllowedDeskflowCommandLine(QStringList{
+                           QStringLiteral("/usr/bin/deskflow-core"), QStringLiteral("server"), QStringLiteral("--new-instance"),
+                           QStringLiteral("-s"), deskflowConfig}),
+                       "Deskflow server command should not be allowed as client fallback");
+    failures += expect(!hkcf::security::isAllowedDeskflowCommandLine(QStringList{
+                           QStringLiteral("/tmp/deskflow-core"), QStringLiteral("client"), QStringLiteral("--new-instance"),
+                           QStringLiteral("-s"), deskflowConfig}),
+                       "spoofed Deskflow executable path should not be allowed");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
